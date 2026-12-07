@@ -8,6 +8,14 @@ export class Result<T> {
         private readonly message: string|null = null
     ) {}
 
+    public static buildFromError<T>(error:IError,data:T|null){
+        return new Result<T>(error.code,data,error.message)
+    }
+
+    public static buildFromOk<T>(ok:IOk<T>, message:string|null){
+        return new Result<T>(ok.code,ok.data,message)
+    }
+
     get isError(): boolean {
         return this.code > 299;
     }
