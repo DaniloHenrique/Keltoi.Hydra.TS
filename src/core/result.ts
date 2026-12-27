@@ -1,5 +1,6 @@
 import type { IError } from "./error";
 import type { IOk } from "./ok";
+import { ResultType } from "./result-types";
 
 export class Result<T> {
     constructor(
@@ -14,6 +15,10 @@ export class Result<T> {
 
     public static buildFromOk<T>(ok:IOk<T>, message:string|null){
         return new Result<T>(ok.code,ok.data,message)
+    }
+
+    public static buildFromResultType(type:ResultType,message:string){
+        return new Result<ResultType>(type,type,message)
     }
 
     get isError(): boolean {
@@ -33,4 +38,6 @@ export class Result<T> {
             data: this.data
         };
     }
+
+
 }
