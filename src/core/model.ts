@@ -1,8 +1,8 @@
-import type { IEntityFactory } from "./entity-factory";
-import type { ResultType } from "./result-types";
-import type { Result } from "./result";
 import type { IEntity } from "./entity";
+import type { IEntityFactory } from "./entity-factory";
 
 export interface IModel<TKey, TEntity extends IEntity<TKey>> {
-  validate(factory:IEntityFactory<TKey, TEntity>): Result<TEntity|ResultType>;
+  readonly factory:IEntityFactory<TKey,TEntity>
+
+  entity():TEntity
 }

@@ -19,3 +19,4 @@ export * from './traceable';
 export * from './changeable';
 
 export * from './model-entity';
+export * from './validator';
