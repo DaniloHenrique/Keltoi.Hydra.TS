@@ -320,6 +320,9 @@ npm install @keltoi/hydra-ts
 
 ## License
 
-MIT © Keltoi.io
+MIT © [Keltoi.Tech](https://keltoi.tech)
+
+keltoi.tech
+
 
 
