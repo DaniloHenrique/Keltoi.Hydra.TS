@@ -164,39 +164,162 @@ src/
   index.ts    Public package exports
 ```
 
+## User examples: create and get
+
+These examples wire the contracts into application handlers. The `User` entity, factory, model, validator, repository implementation, and handlers are application code. Hydra provides `IEntity`, `IEntityFactory`, `IModel`, `IModelValidator`, `ICommandHandler`, `IQueryHandler`, `IDbRepository`, and `Result` as the contracts and building blocks.
+
+The model below implements Hydra's `IModel` and adds an application-specific `view()` method for converting a repository entity into a query response. `IModel` itself only requires `factory` and `entity()`.
+
+```ts
+import {
+  Result,
+  ResultType,
+  type IEntity,
+  type IEntityFactory,
+  type IModel,
+  type IModelValidator,
+  type IDbRepository,
+  type ICommandHandler,
+  type IQueryHandler,
+} from "@keltoi/hydra-ts";
+
+class User implements IEntity<string> {
+  constructor(
+    readonly id: string,
+    readonly name: string,
+  ) {}
+
+  toKey() {
+    return { id: this.id };
+  }
+
+  toData() {
+    return { name: this.name };
+  }
+}
+
+class UserFactory implements IEntityFactory<string, User> {
+  readonly tableName = "users";
+
+  build(data: any): User {
+    return new User(data.id, data.name);
+  }
+}
+
+type UserInput = { id: string; name: string };
+type UserView = { id: string; name: string };
+
+class UserModel implements IModel<string, User> {
+  constructor(
+    readonly factory: IEntityFactory<string, User>,
+    private readonly data: UserInput,
+  ) {}
+
+  entity(): User {
+    return this.factory.build(this.data);
+  }
+
+  view(user: User): UserView {
+    return { id: user.id, name: user.name };
+  }
+}
+
+class UserValidation implements IModelValidator<string, User, UserModel> {
+  validate(model: UserModel): Result<User | ResultType> {
+    const user = model.entity();
+
+    if (!user.id || !user.name.trim()) {
+      return new Result<ResultType>(422, ResultType.Validation, "User id and name are required");
+    }
+
+    return new Result<User>(200, user);
+  }
+}
+```
+
+### Create a user with a command handler
+
+`ICommandHandler.execute()` returns a result code. Validation produces the entity through the model's factory, then the repository persists that entity. The handler turns the repository response into the command result.
+
+```ts
+class CreateUserCommandHandler implements ICommandHandler<UserModel> {
+  constructor(
+    private readonly validation: UserValidation,
+    private readonly users: IDbRepository<User>,
+  ) {}
+
+  async execute(model: UserModel): Promise<Result<ResultType>> {
+    const checked = this.validation.validate(model);
+    const user = checked.ok.data;
+
+    if (checked.isError || user === null || typeof user !== "object") {
+      const code = checked.isError ? checked.error.code : ResultType.Validation;
+      const message = checked.isError ? checked.error.message : "User validation returned no entity";
+      return new Result<ResultType>(code, code as ResultType, message);
+    }
+
+    const saved = await this.users.create(user);
+
+    if (saved.isError) {
+      const code = saved.error.code;
+      return new Result<ResultType>(code, code as ResultType, saved.error.message);
+    }
+
+    return new Result<ResultType>(saved.ok.code, ResultType.Created);
+  }
+}
+
+const factory = new UserFactory();
+const model = new UserModel(factory, { id: "u-42", name: "Ada Lovelace" });
+declare const validation: UserValidation;
+declare const userRepository: IDbRepository<User>;
+
+const createUser = new CreateUserCommandHandler(validation, userRepository);
+const created = await createUser.execute(model);
+```
+
+Here `validation` is a `UserValidation` and `userRepository` is an application-provided `IDbRepository<User>` implementation, such as a configured `DbRepository` subclass. `DbRepository.create()` returns the created entity when the insert succeeds; this command handler reports the status code to its caller.
+
+### Get a user with a query handler
+
+The repository's `get()` method accepts an entity because it uses `entity.toKey()` to form the lookup. The query model therefore uses the factory to build a key-bearing entity, then maps the entity returned by the repository to the query response.
+
+```ts
+class GetUserQueryHandler implements IQueryHandler<UserModel, UserView> {
+  constructor(private readonly users: IDbRepository<User>) {}
+
+  async query(model: UserModel): Promise<Result<UserView | ResultType>> {
+    const found = await this.users.get(model.entity());
+
+    if (found.isError) {
+      const code = found.error.code;
+      return new Result<UserView | ResultType>(code, code as ResultType, found.error.message);
+    }
+
+    const user = found.ok.data;
+    if (user === null || typeof user !== "object") {
+      return new Result<UserView | ResultType>(404, ResultType.NotFound, "User was not returned");
+    }
+
+    return new Result<UserView>(found.ok.code, model.view(user));
+  }
+}
+
+const lookup = new UserModel(factory, { id: "u-42", name: "" });
+const getUser = new GetUserQueryHandler(userRepository);
+const result = await getUser.query(lookup);
+```
+
+The lookup model only needs an id for this repository operation; the blank name is not validated because this example's query handler performs a key lookup directly. If an application wants every read to pass validation too, it can add that validation step to the query handler. In both flows the repository owns persistence, the factory builds entities, and the application model shapes the input or output data.
+
 ## Installation and build
 
 ```sh
-npm install
-npm run build
+npm install @keltoi/hydra-ts
 ```
-
-The build uses `tsdown` to compile `src/index.ts` as an ES module and generate declaration files in `dist/`. The package entry points are configured in `package.json`.
-
-The repository also defines an `npm test` script using Vitest. The checked-in `tests/core.test.ts` is currently commented out and refers to older APIs, so it does not serve as a current executable example of the model/validation flow.
-
-## What changed from the earlier documentation
-
-The earlier README described `IModel` as a DTO with `validate() -> Result`. That no longer matches the source: `IModel` now receives/exposes an `IEntityFactory` and provides `entity()`. Validation is represented separately by `IModelValidator.validate(model)`.
-
-The earlier basic-usage snippet constructed `ThingRepository` with only a context and passed a plain object to `create`. The current constructor requires both an `IEntityFactory` and an `IDbContext`; `create` accepts a built entity, not an arbitrary input object. The entity factory is also used by `DbRepository` to build entities from database rows.
-
-The earlier directory and feature descriptions overstated what the code currently implements. The code has repository interfaces and some concrete Knex repositories, but not a general action pipeline, concrete validators, concrete API repository adapters, or implementations for every specialized repository contract. CQRS-style handler interfaces and chain primitives are present as contracts/building blocks; applications still compose the full action flow.
-
-The durable concepts remain: entities are distinct from persistence, repositories encapsulate data access, contexts provide infrastructure, results carry operation outcomes, and interfaces allow implementations to be substituted. The revised flow makes the model/factory/validation responsibilities explicit and grounds each claim in the current source.
-
-## Contributing
-
-1. Fork the repository and create a feature branch.
-2. Make changes that fit the existing TypeScript contracts and implementation style.
-3. Run the available checks for the change before opening a pull request.
-
-Keep repositories focused on persistence and use the core types consistently.
 
 ## License
 
 MIT © Keltoi.io
-
-
 
 
